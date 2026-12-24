@@ -229,7 +229,7 @@ class OpenVinoNpuBackend(InferenceBackend):
             finish_reason=finish,
             backend=self.name,
             device='NPU',
+            prompt_tokens=prompt_tokens,
             execution_s=round(time.monotonic() - t0, 6),
-            details={'prompt_tokens': prompt_tokens,
-                     'kv_capacity': self.kv_capacity},
+            details={'kv_capacity': self.kv_capacity},
         )
