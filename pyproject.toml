@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flossware-accelerator-npu"
+version = "0.1.0"
+description = "Intel NPU backend (OpenVINO GenAI / NPUW) for the FlossWare accelerator contracts"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "FlossWare"}]
+
+# Runtime: only the contracts package + stdlib. openvino / openvino-genai
+# are imported lazily on the machine that owns the NPU (see README).
+dependencies = [
+    "flossware-accelerator @ git+https://github.com/FlossWare/accelerator.git@main",
+]
+
+[project.urls]
+Homepage = "https://github.com/FlossWare/accelerator-npu"
+Contracts = "https://github.com/FlossWare/accelerator"
+Issue = "https://github.com/FlossWare/thinkpad-p1-gen8/issues/30"
+
+[tool.setuptools.packages.find]
+include = ["accelerator_npu*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
