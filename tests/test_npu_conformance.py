@@ -16,6 +16,7 @@ import pathlib
 import sys
 import types
 import unittest
+import unittest.mock
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -158,6 +159,84 @@ class NpuBackendConformance(BackendConformanceMixin, unittest.TestCase):
         self.assertEqual(caps.devices, frozenset({'NPU'}))
         self.assertFalse(caps.supports_streaming)
         self.assertFalse(caps.supports_cancellation)
+
+    def test_warm_up_loads_pipeline_and_tokenizer_eagerly(self):
+        loads = []
+
+        class RecordingPipe(StubPipeline):
+            pass
+
+        def factory(props):
+            loads.append(props)
+            pipe = RecordingPipe()
+            pipe.tokenizer_calls = 0
+            orig = pipe.get_tokenizer
+            def counting():
+                pipe.tokenizer_calls += 1
+                return orig()
+            pipe.get_tokenizer = counting
+            return pipe
+
+        backend = make_backend(pipeline_factory=factory)
+        self.assertEqual(loads, [])          # lazy: nothing loaded yet
+        backend.warm_up()
+        self.assertEqual(len(loads), 1)      # pipeline loaded exactly once
+        pipe = backend._pipeline
+        self.assertEqual(pipe.tokenizer_calls, 1)
+        backend.warm_up()                    # idempotent
+        self.assertEqual(len(loads), 1)
+
+
+class LoadNpuPipelineTests(unittest.TestCase):
+    """The module-level pipeline constructor: single source of truth for
+    the backend class and serving stacks.  Tested against a fake
+    openvino_genai module -- no hardware."""
+
+    def test_loads_llmpipeline_with_npuw_props(self):
+        import sys
+        import types
+
+        calls = {}
+        fake = types.ModuleType('openvino_genai')
+        fake.LLMPipeline = lambda model_dir, device, **props: (
+            calls.update(model_dir=model_dir, device=device, props=props)
+            or object())
+        with unittest.mock.patch.dict(sys.modules, {'openvino_genai': fake}):
+            from accelerator_npu.backend import load_npu_pipeline
+            pipe = load_npu_pipeline('/models/qwen3-0.6b-int4',
+                                     dict(MAX_PROMPT_LEN=64,
+                                          MIN_RESPONSE_LEN=64,
+                                          GENERATE_HINT='BEST_PERF'))
+        self.assertEqual(calls['model_dir'], '/models/qwen3-0.6b-int4')
+        self.assertEqual(calls['device'], 'NPU')
+        self.assertEqual(calls['props'],
+                         dict(MAX_PROMPT_LEN=64, MIN_RESPONSE_LEN=64,
+                              GENERATE_HINT='BEST_PERF'))
+
+    def test_backend_uses_the_module_loader(self):
+        """The backend class must construct through load_npu_pipeline so
+        there is exactly one loader."""
+        import sys
+        import types
+
+        calls = []
+
+        class FakePipe:
+            def get_tokenizer(self):
+                return StubTokenizer()
+
+        fake = types.ModuleType('openvino_genai')
+        fake.LLMPipeline = lambda model_dir, device, **props: (
+            calls.append((model_dir, device, props)) or FakePipe())
+        with unittest.mock.patch.dict(sys.modules, {'openvino_genai': fake}):
+            from accelerator_npu import OpenVinoNpuBackend
+            backend = OpenVinoNpuBackend(model_dir='/m', model_name='m',
+                                         config=NpuConfig(max_prompt_len=32))
+            backend.warm_up()
+        self.assertEqual(calls, [('/m', 'NPU',
+                                  dict(MAX_PROMPT_LEN=32,
+                                       MIN_RESPONSE_LEN=64,
+                                       GENERATE_HINT='BEST_PERF'))])
 
     def test_device_demand_mismatch_returns_false_not_raise(self):
         backend = make_backend()

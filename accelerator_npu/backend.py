@@ -41,6 +41,18 @@ from accelerator import (BackendCapabilities, ErrorKind, ExecutionError,
 NPU_PCI_ID = '8086:7d1d'
 
 
+def load_npu_pipeline(model_dir: str, npw_props: dict):
+    """Create the real OpenVINO GenAI NPUW pipeline (lazy runtime import).
+
+    Module-level single source of truth for pipeline construction: the
+    backend class and serving stacks that pre-build pipelines share this
+    one path.  ``npw_props`` are the NPUW runtime properties
+    (MAX_PROMPT_LEN, MIN_RESPONSE_LEN, GENERATE_HINT, optional CACHE_DIR).
+    """
+    import openvino_genai as genai   # lazy: hardware + big import
+    return genai.LLMPipeline(model_dir, device='NPU', **npw_props)
+
+
 @dataclass(frozen=True)
 class NpuConfig:
     """NPUW pipeline configuration (defaults = the measured optimum)."""
@@ -204,10 +216,18 @@ class OpenVinoNpuBackend(InferenceBackend):
             props['CACHE_DIR'] = self.config.cache_dir
         return props
 
+    def warm_up(self) -> None:
+        """Load the pipeline and tokenizer eagerly.
+
+        Serving stacks call this at startup so a bad model directory or
+        broken runtime fails fast (and startup time is measurable) instead
+        of surfacing on the first request.
+        """
+        self._get_pipeline()
+        self._get_tokenizer()
+
     def _load_real_pipeline(self):
-        import openvino_genai as genai   # lazy: hardware + big import
-        return genai.LLMPipeline(self._model_dir, device='NPU',
-                                  **self._npw_props())
+        return load_npu_pipeline(self._model_dir, self._npw_props())
 
     def _build_result(self, request: InferenceRequest, text: str,
                       t0: float) -> InferenceResult:
